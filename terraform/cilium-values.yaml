@@ -1,0 +1,20 @@
+routingMode: native
+kubeProxyReplacement: true
+
+ipv6:
+  enabled: true
+ipv6NativeRoutingCIDR: ${ipv6_native_routing_cidr}
+ipv4NativeRoutingCIDR: ${ipv4_native_routing_cidr}
+
+ipam:
+  mode: "kubernetes"
+
+l2announcements:
+  enabled: true
+
+k8sServiceHost: ${k8s_service_host}
+k8sServicePort: ${k8s_service_port}
+
+# Single node: the default of 2 replicas would leave one operator pod pending
+operator:
+  replicas: 1

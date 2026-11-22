@@ -1,0 +1,65 @@
+#!/usr/sbin/nft -f
+
+table inet filter
+flush table inet filter
+
+define WAN_IF      = "{{ nftables_wan_if }}"
+
+table inet filter {
+    chain input {
+        type filter hook input priority 0; policy drop;
+
+        # Loopback
+        iifname "lo" accept
+
+        # Established / related
+        ct state established,related accept
+
+        # ICMPv6 (required for neighbor discovery and path MTU discovery)
+        ip6 nexthdr ipv6-icmp accept
+
+        # ICMPv4 (ping, path MTU discovery, Cilium health checks)
+        ip protocol icmp accept
+
+        # SSH
+        tcp dport 22 accept
+
+        # HTTPS and Kubectl (tunnels are terminated on the MikroTik)
+        iifname $WAN_IF tcp dport { 443, 6443 } accept
+
+        # Home Assistant, Matter and Thread: the pods use hostNetwork, so their traffic reaches the node
+        # mDNS (Matter/Thread discovery, _meshcop._udp and _trel._udp)
+        iifname $WAN_IF udp dport 5353 accept
+        # Matter operational messages
+        iifname $WAN_IF udp dport 5540 accept
+
+        ## Kubernetes (Cilium)
+        # Allow pod traffic to reach services running on this node (API server, kubelet, etc.)
+        # lxc* are the per-pod veth interfaces, lxc_health is the Cilium health endpoint
+        iifname { "cilium_host", "cilium_net", "lxc*" } accept
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+
+        # Return traffic of allowed connections (this also covers ICMPv6 errors such as path MTU discovery)
+        ct state established,related accept
+        ct state invalid drop
+
+        # Pods can go anywhere: other pods, the internet and the home network.
+        # What pods may actually reach is restricted by the Cilium network policies.
+        iifname { "cilium_host", "lxc*" } accept
+
+        # Network -> pods through the LoadBalancer IP of Traefik: HTTPS only.
+        # Cilium translates the service address in eBPF, so netfilter sees the pod address with
+        # cilium_host as the output interface and the connection is not marked as DNAT.
+        iifname $WAN_IF oifname { "cilium_host", "lxc*" } tcp dport 443 accept
+
+        # Log what is left before the policy drops it (rate limited)
+        limit rate 5/minute log prefix "nft-forward-drop: "
+    }
+
+    chain output {
+        type filter hook output priority 0; policy accept
+    }
+}

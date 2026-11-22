@@ -1,0 +1,3 @@
+locals {
+  namespaces = ["argocd", "secrets"]
+}

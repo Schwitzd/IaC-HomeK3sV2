@@ -1,0 +1,73 @@
+global:
+  domain: "${argocd_domain}"
+  dualStack:
+    ipFamilyPolicy: "RequireDualStack"
+    ipFamilies:
+      - IPv6
+      - IPv4
+  networkPolicy:
+    create: false
+
+configs:
+  params:
+    server.insecure: true
+  cm:
+    kustomize.buildOptions: "--enable-helm"
+
+  secret:
+    argocdServerAdminPassword: "${argocd_server_admin_password}"
+
+  rbac:
+    policy.csv: |
+      # Admin Role - Full Access
+      g, admin, role:admin
+      p, role:admin, applications, *, */*, allow
+      p, role:admin, clusters, *, *, allow
+      p, role:admin, repositories, create, *, allow
+      p, role:admin, repositories, update, *, allow
+      p, role:admin, repositories, delete, *, allow
+      p, role:admin, projects, create, *, allow
+      p, role:admin, projects, update, *, allow
+      p, role:admin, projects, delete, *, allow
+      p, role:admin, logs, get, *, allow
+      p, role:admin, accounts, get, *, allow
+      p, role:admin, accounts, update, *, allow
+
+    policy.default: role:readonly
+
+server:
+  service:
+    type: ClusterIP
+    servicePortHttp: 80
+    servicePortHttps: 443
+  serviceAccount:
+    name: sa-argocd-server
+  httproute:
+    enabled: true
+    parentRefs:
+      - name: traefik-gateway
+        namespace: edge-gateway
+        sectionName: https-argocd
+    hostnames:
+      - "${argocd_domain}"
+  ingress:
+    enabled: false
+
+controller:
+  serviceAccount:
+    name: sa-argocd-application-controller
+
+repoServer:
+  serviceAccount:
+    name: sa-argocd-repo-server
+
+applicationSet:
+  serviceAccount:
+    name: sa-argocd-applicationset-controller
+
+notifications:
+  serviceAccount:
+    name: sa-argocd-notifications-controller
+
+dex:
+  enabled: false

@@ -1,0 +1,19 @@
+---
+home_bootstrap_user: root
+home_user: myhome
+network_interface: end0
+ipv6_address: "fd12:3456:789a:14:3161:c474:a553:4ea1/64"
+ipv6_gateway: "fd12:3456:789a:14::1"
+ipv6_dns:
+  - "fd12:3456:789a:14::1"
+k3s_version: v1.36
+k3s_api_fqdn: "{{ hostvars['home'].ansible_host }}"
+kube_context_name: home
+nftables_wan_if: "{{ ansible_facts.default_ipv6.interface }}"
+k3s_cluster_cidr_v6: "fd22:2025:6a6a:00::/56"
+k3s_service_cidr_v6: "fd22:2025:6a6a:ff::/112"
+
+# Storage (NVMe used by the local-path provisioner)
+storage_device: /dev/nvme0n1
+storage_mount: /mnt/nvme
+k3s_volumes_dir: "{{ storage_mount }}/k3s-volumes"

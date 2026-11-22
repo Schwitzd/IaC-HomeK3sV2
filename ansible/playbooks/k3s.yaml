@@ -1,0 +1,130 @@
+---
+- name: Configure Kubernetes
+  hosts: home
+  remote_user: "{{ home_user }}"
+  become: true
+
+  roles:
+    - role: schwitzd.collection.apt_3rdparty_repo
+      vars:
+        repos:
+          - name: "helm"
+            repo: "deb [arch=arm64 signed-by=/etc/apt/keyrings/helm.gpg] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main"
+            filename: "helm-stable-debian"
+            key_url: "https://packages.buildkite.com/helm-linux/helm-debian/gpgkey"
+            key_file: "helm.gpg"
+          - name: "kubernetes"
+            repo: "deb [arch=arm64 signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://pkgs.k8s.io/core:/stable:/{{ k3s_version }}/deb/ /"
+            filename: "kubernetes-stable-{{ k3s_version }}"
+            key_url: "https://pkgs.k8s.io/core:/stable:/{{ k3s_version }}/deb/Release.key"
+            key_file: "kubernetes-apt-keyring.gpg"
+      tags: apt
+
+    - role: githubixx.cilium_cli
+      vars:
+        cilium_cli_version: "0.20.2"
+        cilium_cli_arch: "arm64"
+      tags: cilium
+
+    - role: schwitzd.collection.kubeconfig_context
+      vars:
+        kube_api_fqdn: "{{ k3s_api_fqdn }}"
+        kubeconfig_context_verify_connectivity: false
+      tags: k3s-config
+
+  tasks:
+    - name: Ensure K3s required packages are installed
+      ansible.builtin.apt:
+        name:
+          - jq
+          - apt-transport-https
+          - helm
+          - kubectl
+          - dnsutils
+        state: present
+        update_cache: true
+      tags: apt
+
+    # K3s links kubectl to its own binary, which reads the server config and fails as a normal user
+    - name: Remove the K3s kubectl symlink, the kubectl package is used instead
+      ansible.builtin.file:
+        path: /usr/local/bin/kubectl
+        state: absent
+      tags: apt
+
+    # K3s config file
+    - name: Ensure /etc/rancher/k3s directory exists
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      tags: k3s-install-config
+
+    - name: Deploy K3s config file for installation
+      ansible.builtin.template:
+        src: k3s-config.yaml.j2
+        dest: /etc/rancher/k3s/config.yaml
+        owner: root
+        group: root
+        mode: '0600'
+      tags: k3s-install-config
+
+    # Kube config
+    - name: Ensure ~/.kube directory exists
+      ansible.builtin.file:
+        path: "/home/{{ home_user }}/.kube"
+        state: directory
+        mode: '0700'
+        owner: "{{ home_user }}"
+        group: "{{ home_user }}"
+      tags: k3s-config
+
+    - name: Copy k3s kubeconfig to user home
+      ansible.builtin.copy:
+        src: /etc/rancher/k3s/k3s.yaml
+        dest: "/home/{{ home_user }}/.kube/config"
+        remote_src: true
+        owner: "{{ home_user }}"
+        group: "{{ home_user }}"
+        mode: '0600'
+        force: true
+      tags: k3s-config
+
+    - name: Add KUBECONFIG export and kubectl completion to .bashrc
+      ansible.builtin.blockinfile:
+        path: "/home/{{ home_user }}/.bashrc"
+        marker: "# {mark} ANSIBLE KUBECONFIG AND KUBECTL COMPLETION"
+        block: |
+          export KUBECONFIG="/home/{{ home_user }}/.kube/config"
+          source <(kubectl completion bash 2>/dev/null)
+        insertafter: EOF
+        owner: "{{ home_user }}"
+        group: "{{ home_user }}"
+        mode: '0644'
+      tags: k3s-config
+
+    - name: Set K3s garbage collection environment variables
+      ansible.builtin.lineinfile:
+        path: /etc/systemd/system/k3s.service.env
+        regexp: "^{{ item.key }}="
+        line: "{{ item.key }}={{ item.value }}"
+        create: true
+      loop:
+        - { key: "K3S_GC_IMAGE_AGE", value: "72h" }
+        - { key: "K3S_GC_IMAGE_CLEANUP_PERIOD", value: "1d" }
+      notify:
+        - Reload systemd
+        - Restart K3s service
+      tags: k3s-post
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Restart K3s service
+      ansible.builtin.systemd:
+        name: k3s
+        state: restarted

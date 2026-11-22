@@ -1,0 +1,9 @@
+isClusterService: true
+
+service:
+  ipFamilyPolicy: PreferDualStack
+  clusterIP: ${coredns_ipv6}
+  clusterIPs:
+    - ${coredns_ipv6}
+    - ${coredns_ipv4}
+  name: kube-dns

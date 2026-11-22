@@ -1,0 +1,117 @@
+---
+- name: Configure OS level settings
+  hosts: home
+  remote_user: "{{ home_user }}"
+  become: true
+
+  roles:
+    - role: schwitzd.collection.sshd_hardening
+      vars:
+        sshd_hardening_allowed_users:
+          - "{{ home_user }}"
+      tags: ssh
+
+  tasks:
+    - name: Install required host utilities
+      ansible.builtin.apt:
+        name:
+          - nftables
+          - python3-packaging
+          - gpg
+          - curl
+          - vim
+        state: present
+        update_cache: true
+      tags: apt
+
+    # Storage wipe: destroys everything on the storage device, never runs unless asked explicitly
+    #   ansible-playbook -i inventory.yaml playbooks/host.yaml --tags storage-wipe -e storage_wipe_confirm=/dev/nvme0n1
+    - name: Check the wipe of the storage device was confirmed
+      ansible.builtin.assert:
+        that:
+          - storage_wipe_confirm | default('') == storage_device
+        fail_msg: "Set storage_wipe_confirm={{ storage_device }} to wipe the storage device"
+        quiet: true
+      tags: [never, storage-wipe]
+
+    - name: Unmount the storage device and remove its fstab entry
+      ansible.posix.mount:
+        path: "{{ storage_mount }}"
+        state: absent
+      tags: [never, storage-wipe]
+
+    - name: Wipe all filesystem and partition table signatures from the storage device
+      ansible.builtin.command: wipefs --all {{ storage_device }}
+      register: storage_wipefs
+      changed_when: storage_wipefs.stdout != ""
+      tags: [never, storage-wipe]
+
+    - name: Discard all blocks on the storage device
+      ansible.builtin.command: blkdiscard {{ storage_device }}
+      register: storage_blkdiscard
+      changed_when: storage_blkdiscard.rc == 0
+      failed_when: false
+      tags: [never, storage-wipe]
+
+    - name: Settle udev after the wipe
+      ansible.builtin.command: udevadm settle
+      changed_when: false
+      tags: [never, storage-wipe]
+
+    # Storage: NVMe formatted as ext4 and mounted for the local-path provisioner
+    # The filesystem module never overwrites an existing filesystem (force is false by default)
+    - name: Create an ext4 filesystem on the storage device
+      community.general.filesystem:
+        fstype: ext4
+        dev: "{{ storage_device }}"
+      tags: storage
+
+    - name: Get the UUID of the storage device
+      ansible.builtin.command: blkid -s UUID -o value {{ storage_device }}
+      register: storage_uuid
+      changed_when: false
+      tags: storage
+
+    # No nofail: if the disk is missing the boot stops, instead of writing the volumes on the SD card
+    - name: Mount the storage device
+      ansible.posix.mount:
+        src: "UUID={{ storage_uuid.stdout }}"
+        path: "{{ storage_mount }}"
+        fstype: ext4
+        opts: defaults,noatime
+        state: mounted
+      tags: storage
+
+    - name: Create the directory for the K3s volumes
+      ansible.builtin.file:
+        path: "{{ k3s_volumes_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      tags: storage
+
+    # Nftables
+    - name: Ensure nftables service is enabled and running
+      ansible.builtin.service:
+        name: nftables
+        enabled: true
+        state: started
+      tags: nft
+
+    - name: Deploy nftables configuration
+      ansible.builtin.template:
+        src: nftables.conf.j2
+        dest: /etc/nftables.conf
+        owner: root
+        group: root
+        mode: "0644"
+        validate: nft -c -f %s
+      notify: Reload nftables
+      tags: nft
+
+  handlers:
+    - name: Reload nftables
+      ansible.builtin.service:
+        name: nftables
+        state: reloaded
