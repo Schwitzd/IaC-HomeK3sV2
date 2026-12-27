@@ -5,7 +5,7 @@ resource "helm_release" "coredns" {
   namespace       = "kube-system"
   repository      = "https://coredns.github.io/helm"
   chart           = "coredns"
-  version         = "1.50.1"
+  version         = "1.50.10"
   cleanup_on_fail = true
 
   values = [
